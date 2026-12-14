@@ -1,0 +1,66 @@
+name: Profile README
+
+# The identity block at the top of README.md is generated from the CV site, so
+# the profile page cannot drift from the CV content. The stats SVG below the
+# markers belongs to metrics.yml and is never touched here.
+on:
+  # Daily is enough: CV content changes are not urgent, and the render is a
+  # single fetch of profile.json. Manual runs cover "I just shipped a change".
+  schedule: [{cron: "17 2 * * *"}]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Shared with metrics.yml: both workflows commit to main, and without a shared
+# group the second push fails as non-fast-forward.
+concurrency:
+  group: profile-writes
+  cancel-in-progress: false
+
+jobs:
+  readme:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The retry loop rebases, which needs real history rather than the
+          # single-commit shallow clone checkout defaults to.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # Same major as CV's verify.yml. The script only needs global fetch
+          # and top-level await, so the version is about staying off an EOL
+          # runtime, not about a feature requirement.
+          node-version: 24
+
+      - name: Render identity block from profile.json
+        run: node scripts/render-readme.mjs
+
+      - name: Commit if changed
+        run: |
+          if git diff --quiet -- README.md; then
+            echo "README.md is up to date."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          git commit -m "docs(profile): sync from CV [skip ci]"
+
+          # The metrics workflow also pushes to this branch, so a push can land
+          # between the pull above and this step; rebase and retry instead of
+          # failing the run.
+          for attempt in 1 2 3; do
+            if git push; then
+              exit 0
+            fi
+            echo "Push failed (attempt $attempt), rebasing onto origin."
+            git pull --rebase --autostash
+            sleep 5
+          done
+
+          echo "Could not push README.md after 3 attempts."
+          exit 1
